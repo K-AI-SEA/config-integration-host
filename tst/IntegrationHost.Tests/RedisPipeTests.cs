@@ -8,11 +8,18 @@ namespace IntegrationHost.Tests;
 
 public sealed class RedisFixture : IAsyncLifetime
 {
-    private readonly IContainer container = new ContainerBuilder()
-        .WithImage("redis:7-alpine")
-        .WithPortBinding(6379, true)
-        .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("redis-cli", "ping"))
-        .Build();
+    private readonly IContainer container;
+
+    public RedisFixture() : this(null) { }
+
+    /// <summary>Binds a chosen host port instead of a random one.</summary>
+    internal RedisFixture(int? hostPort)
+    {
+        var builder = new ContainerBuilder()
+            .WithImage("redis:7-alpine")
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("redis-cli", "ping"));
+        container = (hostPort is { } port ? builder.WithPortBinding(port, 6379) : builder.WithPortBinding(6379, true)).Build();
+    }
 
     public string ConnectionString => $"{container.Hostname}:{container.GetMappedPublicPort(6379)}";
     public async ValueTask InitializeAsync() => await container.StartAsync();
@@ -127,7 +134,7 @@ public class RedisPipeTests(RedisFixture redis) : IClassFixture<RedisFixture>
         await using var host = Host(receiver, stream, "g", ("Pipes:0:OnFailure", "skip-and-alert"), ("Pipes:0:Retry:MaxAttempts", "2"));
         using var client = host.CreateClient();
 
-        Assert.True(await Receiver.WaitFor(() => db.StreamPending(stream, "g").PendingMessageCount == 0 && receiver.Calls.Count >= 2, Timeout));
+        Assert.True(await Receiver.WaitFor(() => receiver.Calls.Count >= 2 && db.StreamPending(stream, "g").PendingMessageCount == 0, Timeout));
         receiver.StatusCode = 200;
         await db.StreamAddAsync(stream, [new("data", """{"n":2}""")]);
 

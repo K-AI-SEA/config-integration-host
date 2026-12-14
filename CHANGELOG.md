@@ -16,6 +16,7 @@ actually changed.
 - Redis source: optional `Source.ConnectionString` per pipe, overriding `Host:RedisConnectionString`; the consumer group lives on that Redis.
   **Behaviour change:** earlier versions silently ignored this setting on a `redis` source. If a pipe already has it, remove it before upgrading to keep reading from `Host:RedisConnectionString`; otherwise the pipe switches to that Redis, and an invalid value stops the host at startup.
 - `Concurrency`: opt-in parallel delivery within a batch (unordered).
+- Fix: an unreachable Redis no longer delays startup. The host and the pipes on other Redises start at once; the pipes that need it wait and carry on when it is back.
 - Fix: a delivery that failed just as the host was stopping logged a source error and marked the pipe Faulted; it is now treated as a normal shutdown. The message was, and is, left unacked and redelivered.
 - Failure policies `block` and `skip-and-alert`, exponential-backoff retry.
 - Startup validation and `--validate` dry run; per-pipe health (`/health`, `/health/live`) and OTLP metrics.

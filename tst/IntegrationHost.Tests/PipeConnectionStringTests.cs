@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
+using IntegrationHost.Runtime;
 using Microsoft.AspNetCore.Mvc.Testing;
 using StackExchange.Redis;
 
@@ -13,7 +16,7 @@ public sealed class TwoRedisFixture : IAsyncLifetime
 }
 
 /// <summary><c>Source.ConnectionString</c> on a redis pipe, against two real Redis servers.</summary>
-public class PipeConnectionStringTests(TwoRedisFixture redis) : IClassFixture<TwoRedisFixture>
+public class PipeConnectionStringTests(TwoRedisFixture redis, ITestOutputHelper output) : IClassFixture<TwoRedisFixture>
 {
     private const string Unreachable = "127.0.0.1:1,connectTimeout=500";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
@@ -113,6 +116,76 @@ public class PipeConnectionStringTests(TwoRedisFixture redis) : IClassFixture<Tw
         var body = await health.Content.ReadAsStringAsync();
         Assert.Contains("pipe0 is", body);
         Assert.DoesNotContain("pipe1 is", body);
+    }
+
+    [Fact]
+    public async Task Unreachable_redises_do_not_delay_startup_or_a_healthy_pipe()
+    {
+        var stream = Unique();
+        await using var receiver = await Receiver.StartAsync();
+        await (await Db(redis.Main)).StreamAddAsync(stream, [new("data", "{}")]);
+        using var silent = new TcpListener(IPAddress.Loopback, 0); // accepts connections, never answers
+        silent.Start();
+
+        // Dead pipes first, at the default connectTimeout (5 s): one refuses connections, one hangs.
+        await using var host = Host(redis.Main.ConnectionString,
+            [.. Pipe(0, Unique(), receiver.BaseUrl + "/hook", "127.0.0.1:1"),
+             .. Pipe(1, Unique(), receiver.BaseUrl + "/hook", $"127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}"),
+             .. Pipe(2, stream, receiver.BaseUrl + "/hook")]);
+        var clock = Stopwatch.StartNew();
+        using var client = host.CreateClient(); // returns once the host has started
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
+        var live = clock.Elapsed;
+        Assert.True(await Receiver.WaitFor(() => !receiver.Calls.IsEmpty, Timeout));
+        var delivered = clock.Elapsed;
+
+        output.WriteLine($"live after {live.TotalMilliseconds:0} ms, delivered after {delivered.TotalMilliseconds:0} ms");
+        // Normally well under 2 s; the limit only has to stay below a single 5 s connectTimeout.
+        Assert.True(delivered < TimeSpan.FromSeconds(4), $"live after {live}, delivered after {delivered}");
+    }
+
+    [Fact]
+    public async Task A_redis_that_is_down_at_startup_is_used_once_it_comes_up()
+    {
+        var stream = Unique();
+        await using var receiver = await Receiver.StartAsync();
+        int port;
+        using (var free = new TcpListener(IPAddress.Loopback, 0)) { free.Start(); port = ((IPEndPoint)free.LocalEndpoint).Port; }
+
+        await using var host = Host("", Pipe(0, stream, receiver.BaseUrl + "/hook", $"127.0.0.1:{port},connectTimeout=500"));
+        using var client = host.CreateClient();
+        Assert.True(await Receiver.WaitFor(() => client.GetAsync("/health").Result.Content.ReadAsStringAsync().Result.Contains("Faulted"), Timeout));
+
+        await using var late = new RedisFixture(port);
+        await late.InitializeAsync();
+        await (await Db(late)).StreamAddAsync(stream, [new("data", "{}")]);
+
+        Assert.True(await Receiver.WaitFor(() => !receiver.Calls.IsEmpty, TimeSpan.FromSeconds(60)));
+    }
+
+    [Fact]
+    public async Task Pipes_with_the_same_connection_string_share_one_connection_which_closes_with_the_host()
+    {
+        var connections = new RedisConnections(new() { RedisConnectionString = redis.Main.ConnectionString });
+        var viaHost = await connections.ForSourceAsync(new());
+        Assert.Same(viaHost, await connections.ForDestinationAsync());
+        Assert.Same(viaHost, await connections.ForSourceAsync(new() { ConnectionString = redis.Main.ConnectionString }));
+        var other = connections.ForSourceAsync(new() { ConnectionString = redis.Other.ConnectionString }); // may still be opening
+
+        connections.Dispose();
+
+        Assert.NotSame(viaHost, await other);
+        Assert.False(viaHost.IsConnected);
+        Assert.True(await Receiver.WaitFor(() => !other.Result.IsConnected, Timeout));
+    }
+
+    [Theory]
+    [InlineData("Host:RedisConnectionString")]
+    [InlineData("Pipes:0:Source:ConnectionString")]
+    public void A_malformed_connection_string_stops_the_host(string setting)
+    {
+        using var host = Host("127.0.0.1:1", [.. Pipe(0, "s", "http://127.0.0.1:1/"), (setting, "127.0.0.1:1,nosuchoption=1")]);
+        Assert.Contains(setting.Split(':')[^1], Assert.Throws<Pipes.PipeConfigException>(() => host.CreateClient()).Message);
     }
 
     private static bool Acked(IDatabase db, string stream) =>

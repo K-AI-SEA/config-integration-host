@@ -105,6 +105,19 @@ public class PipeValidatorTests
         Assert.Empty(PipeValidator.Validate([p], new() { RedisConnectionString = "main:6379" }));
     }
 
+    [Fact]
+    public void A_malformed_host_connection_string_is_rejected_only_when_a_pipe_uses_it()
+    {
+        var host = new IntegrationHostOptions { RedisConnectionString = "main:6379,password=hunter2,nosuchoption=1" };
+        var p = Good();
+        var error = Assert.Single(PipeValidator.Validate([p], host));
+        Assert.Contains("Host:RedisConnectionString", error);
+        Assert.DoesNotContain("hunter2", error);
+
+        p.Source.ConnectionString = "other:6379";
+        Assert.Empty(PipeValidator.Validate([p], host));
+    }
+
     [Theory]
     [InlineData("other:6379,password=hunter2,nosuchoption=1")]
     [InlineData("password=hunter2")]

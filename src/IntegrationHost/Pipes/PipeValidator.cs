@@ -87,10 +87,14 @@ public static class PipeValidator
             }
 
             if (!PipeConfig.TryParsePolicy(p.OnFailure, out _)) Err($"OnFailure '{p.OnFailure}' must be block or skip-and-alert.");
-            if (p.Enabled && host is not null && string.IsNullOrWhiteSpace(host.RedisConnectionString)
-                && ((s.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(s.ConnectionString))
-                    || d.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase)))
-                Err("uses redis but Host:RedisConnectionString is not set.");
+            var usesHostRedis = (s.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(s.ConnectionString))
+                || d.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase);
+            if (p.Enabled && host is not null && usesHostRedis)
+            {
+                if (string.IsNullOrWhiteSpace(host.RedisConnectionString)) Err("uses redis but Host:RedisConnectionString is not set.");
+                else if (!IsRedisConnectionString(host.RedisConnectionString))
+                    Err("uses redis but Host:RedisConnectionString is not a valid Redis connection string (value not shown; it may hold a password).");
+            }
 
             if (p.Concurrency is < 1 or > 64) Err("Concurrency must be 1-64.");
 
