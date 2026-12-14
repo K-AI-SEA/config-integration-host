@@ -15,5 +15,6 @@ actually changed.
 - objectstore shared-key access with `ServiceUri`: credentials from `AccountName`/`AccountKey` or from a `ConnectionString`.
 - Redis source: optional `Source.ConnectionString` per pipe, overriding `Host:RedisConnectionString`; the consumer group lives on that Redis.
 - `Concurrency`: opt-in parallel delivery within a batch (unordered).
+- Fix: a delivery that failed just as the host was stopping logged a source error and marked the pipe Faulted; it is now treated as a normal shutdown. The message was, and is, left unacked and redelivered.
 - Failure policies `block` and `skip-and-alert`, exponential-backoff retry.
 - Startup validation and `--validate` dry run; per-pipe health (`/health`, `/health/live`) and OTLP metrics.
