@@ -95,6 +95,9 @@ A `redis` source reads from `Host__RedisConnectionString` unless the pipe sets i
   dedupe key is the stream entry id, and the receiver dedupes on it.
 - **Changing it on an existing pipe** starts from the consumer group on the new Redis; if there is none, one is created
   at `Source.StartFrom`. The position and pending entries on the old Redis are not carried over.
+- **Upgrading:** versions up to 0.2.33 silently ignored `Source.ConnectionString` on a `redis` source. If a pipe already
+  has one, it now takes effect: the pipe switches to that Redis, and an invalid value stops the host at startup (even on
+  a disabled pipe). Remove it to keep reading from the host-wide Redis.
 - **Destinations are unaffected.** A `redis` destination always writes to `Host__RedisConnectionString`, which may be
   left unset when no enabled pipe needs it.
 - Pipes with the same connection string share one connection. If one Redis is unreachable, only the pipes using it stop
