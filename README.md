@@ -48,7 +48,11 @@ replicas (give each a distinct `Host__ConsumerName`).
   A crash at any earlier point redelivers it: on restart a consumer re-reads its own unacked entries first, and entries
   stranded on a dead replica are claimed by another once idle for `ClaimIdleSeconds`.
 - **Dedupe key.** The source message id (the Redis stream id, e.g. `1712345678901-0`) is sent as the `Idempotency-Key`
-  header. Receivers **must** dedupe on it — redelivery is normal, not exceptional.
+  header. Receivers **must** dedupe on it — redelivery is normal, not exceptional. A Redis stream id is unique only
+  within one stream on one Redis, so a receiver fed by **several pipes** must dedupe on source **plus** id. The host does
+  not send the pipe's name: give each pipe its own `Destination.Url` or a fixed header naming the source. Likewise give
+  each pipe its own objectstore container or a literal prefix in `NameTemplate`; objects are never overwritten, so a
+  clashing name would silently drop the second message.
 - **Trace propagation.** If the stream entry has a `traceparent` field, the outgoing request continues that trace.
   A `correlationId` / `correlation_id` field is forwarded as `X-Correlation-Id`.
 - **Order.** By default messages of one pipe are delivered one at a time, in read order (see `Concurrency` to trade this for throughput). With `block`, a failing message holds up
@@ -92,16 +96,17 @@ A `redis` source reads from `Host__RedisConnectionString` unless the pipe sets i
 
 - **State lives with the stream.** The consumer group (read position and pending, unacked entries) is created and acked
   on the source's connection, never on the host-wide one. The host keeps no checkpoint or dedupe state of its own: the
-  dedupe key is the stream entry id, and the receiver dedupes on it.
+  dedupe key is the stream entry id, unique only within that stream on that Redis (see [Delivery contract](#delivery-contract)).
 - **Changing it on an existing pipe** starts from the consumer group on the new Redis; if there is none, one is created
   at `Source.StartFrom`. The position and pending entries on the old Redis are not carried over.
-- **Upgrading:** versions up to 0.2.33 silently ignored `Source.ConnectionString` on a `redis` source. If a pipe already
+- **Upgrading:** earlier versions silently ignored `Source.ConnectionString` on a `redis` source. If a pipe already
   has one, it now takes effect: the pipe switches to that Redis, and an invalid value stops the host at startup (even on
   a disabled pipe). Remove it to keep reading from the host-wide Redis.
 - **Destinations are unaffected.** A `redis` destination always writes to `Host__RedisConnectionString`, which may be
   left unset when no enabled pipe needs it.
 - Pipes with the same connection string share one connection. If one Redis is unreachable, only the pipes using it stop
-  (`/health` still returns 503, naming them).
+  (`/health` still returns 503, naming them); the host and the other pipes start without waiting for it, and the stopped
+  pipes carry on once it is back.
 - If it holds a password, supply it with `Pipes__0__Source__ConnectionString_FILE`.
 
 ### Template maps
