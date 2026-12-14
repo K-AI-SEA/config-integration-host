@@ -101,10 +101,10 @@ public class RedisPipeTests(RedisFixture redis) : IClassFixture<RedisFixture>
         await using var host = Host(receiver, stream, "g", ("Pipes:0:Retry:MaxAttempts", "2"));
         using var client = host.CreateClient();
 
-        Assert.True(await Receiver.WaitFor(() => Health(client).Result == System.Net.HttpStatusCode.ServiceUnavailable, Timeout));
+        // Wait for Blocked itself: a pipe that is still Starting is a 503 too.
+        Assert.True(await Receiver.WaitFor(() => client.GetAsync("/health").Result.Content.ReadAsStringAsync().Result.Contains("Blocked"), Timeout));
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, await Health(client));
         Assert.Equal(System.Net.HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode); // liveness unaffected
-        var body = await (await client.GetAsync("/health")).Content.ReadAsStringAsync();
-        Assert.Contains("Blocked", body);
 
         receiver.StatusCode = 200;
 

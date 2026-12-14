@@ -166,7 +166,9 @@ public class RuleEngineMapTests(RuleEngineFixture rules) : IClassFixture<RuleEng
             ("Pipes:0:Map:OnNoMatch", "fail"), ("Pipes:0:Retry:MaxAttempts", "2"));
         using var client = host.CreateClient();
 
-        Assert.True(await Receiver.WaitFor(() => client.GetAsync("/health").Result.StatusCode == HttpStatusCode.ServiceUnavailable, Timeout));
+        // Wait for Blocked itself: a pipe that is still Starting is a 503 too.
+        Assert.True(await Receiver.WaitFor(() => client.GetAsync("/health").Result.Content.ReadAsStringAsync().Result.Contains("Blocked"), Timeout));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health")).StatusCode);
         Assert.Empty(receiver.Calls);
         Assert.Equal(1, (await db.StreamPendingAsync(stream, "g")).PendingMessageCount); // block: never acked, never lost
     }
