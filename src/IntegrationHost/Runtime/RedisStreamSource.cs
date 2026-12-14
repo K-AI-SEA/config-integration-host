@@ -18,16 +18,17 @@ public sealed class RedisStreamSource : IMessageSource
         ["partitionKey"] = "partitionKey", ["partition_key"] = "partitionKey",
     };
 
-    private readonly IConnectionMultiplexer redis;
+    private readonly Func<Task<IConnectionMultiplexer>> connect;
+    private IConnectionMultiplexer? redis;
     private readonly SourceConfig config;
     private readonly string consumer;
     private readonly string[] keys;
     private readonly bool[] ownPendingDrained;
     private readonly Dictionary<string, string> headerFields;
 
-    public RedisStreamSource(IConnectionMultiplexer redis, SourceConfig config, string consumer)
+    public RedisStreamSource(Func<Task<IConnectionMultiplexer>> connect, SourceConfig config, string consumer)
     {
-        this.redis = redis;
+        this.connect = connect;
         this.config = config;
         this.consumer = consumer;
         keys = Enumerable.Range(0, Math.Max(1, config.Partitions))
@@ -37,10 +38,11 @@ public sealed class RedisStreamSource : IMessageSource
         foreach (var (field, header) in config.HeaderFields) headerFields[field] = header;
     }
 
-    private IDatabase Db => redis.GetDatabase();
+    private IDatabase Db => (redis ?? throw new InvalidOperationException("The source has not been started.")).GetDatabase();
 
     public async Task StartAsync(CancellationToken ct)
     {
+        redis = await connect().WaitAsync(ct);
         var position = config.StartFrom.Equals("Beginning", StringComparison.OrdinalIgnoreCase) ? "0-0" : "$";
         foreach (var key in keys)
         {

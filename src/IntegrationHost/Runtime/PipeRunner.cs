@@ -93,8 +93,9 @@ public sealed class PipeRunner(
                 state.Delivered();
                 return true;
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            catch (Exception ex)
             {
+                ct.ThrowIfCancellationRequested(); // a failure during shutdown is a cancellation; the message stays unacked
                 metrics.Failed();
                 if (attempt >= retry.MaxAttempts)
                 {

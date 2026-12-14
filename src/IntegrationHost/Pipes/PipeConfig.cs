@@ -61,7 +61,11 @@ public sealed class SourceConfig
     /// </summary>
     public Dictionary<string, string> HeaderFields { get; set; } = new();
 
-    /// <summary>[eventhubs] Connection string. Use this or <see cref="Namespace"/> (managed identity / DefaultAzureCredential).</summary>
+    /// <summary>
+    /// [redis] Optional connection string of the Redis holding <see cref="Stream"/>; empty = <c>Host:RedisConnectionString</c>.
+    /// The consumer group (position and pending entries) lives on that same Redis.
+    /// [eventhubs] Connection string. Use this or <see cref="Namespace"/> (managed identity / DefaultAzureCredential).
+    /// </summary>
     public string ConnectionString { get; set; } = "";
 
     /// <summary>[eventhubs] Fully-qualified namespace, e.g. <c>myns.servicebus.windows.net</c>.</summary>

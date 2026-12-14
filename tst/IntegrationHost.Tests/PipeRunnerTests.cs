@@ -123,6 +123,41 @@ public class PipeRunnerTests
         Assert.Empty(source.Acked);
     }
 
+    [Theory]
+    [InlineData(FailurePolicy.Block)]
+    [InlineData(FailurePolicy.SkipAndAlert)]
+    public async Task A_send_that_fails_as_shutdown_begins_is_a_cancellation_and_is_not_acked(FailurePolicy policy)
+    {
+        using var cts = new CancellationTokenSource();
+        var source = new FakeSource();
+        var dest = new FakeDestination((_, _) => { cts.Cancel(); return new HttpRequestException("down"); });
+        var (runner, state) = Runner(Pipe(policy, maxAttempts: 1), source, dest);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.ProcessAsync(Msg("1"), cts.Token));
+
+        Assert.Empty(source.Acked);
+        Assert.Equal(PipeStatus.Starting, state.Snapshot().Status); // neither Blocked nor Faulted
+    }
+
+    [Fact]
+    public async Task Shutdown_during_a_failing_send_does_not_report_the_pipe_as_faulted()
+    {
+        var source = new FakeSource(Msg("1"));
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var dest = new FakeDestination((_, _) => { sending.TrySetResult(); release.Wait(); return new HttpRequestException("down"); });
+        var (runner, state) = Runner(Pipe(FailurePolicy.Block, maxAttempts: 1), source, dest);
+
+        await runner.StartAsync(default);
+        await sending.Task;
+        var stopping = runner.StopAsync(default); // cancels the pipe before the send fails
+        release.Set();
+        await stopping;
+
+        Assert.Empty(source.Acked);
+        Assert.Equal(PipeStatus.Running, state.Snapshot().Status);
+    }
+
     [Fact]
     public async Task Type_filter_acks_non_matching_messages_without_delivering_them()
     {

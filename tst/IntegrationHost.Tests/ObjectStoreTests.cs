@@ -199,9 +199,10 @@ public class ObjectStoreTests(AzuriteFixture azurite, RedisFixture redis) : ICla
             b.UseSetting("Pipes:0:Destination:StripTypePrefix", "Acme.Models.");
         });
 
+        // The pipe creates its group after the host has started, so the group may not exist yet.
         bool Drained(string group) => Enumerable.Range(0, 2).All(part =>
-            db.StreamPending(StreamKey(part), group).PendingMessageCount == 0
-            && db.StreamGroupInfo(StreamKey(part)).First(g => g.Name == group).LastDeliveredId == db.StreamInfo(StreamKey(part)).LastGeneratedId);
+            db.StreamGroupInfo(StreamKey(part)).Any(g => g.Name == group && g.PendingMessageCount == 0
+                && g.LastDeliveredId == db.StreamInfo(StreamKey(part)).LastGeneratedId));
 
         var containerClient = new BlobContainerClient(azurite.ConnectionString, container);
         await using (var host = Host("g"))
