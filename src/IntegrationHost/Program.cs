@@ -5,7 +5,6 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
-using StackExchange.Redis;
 
 // Container HEALTHCHECK: the chiselled runtime image has no shell or curl, so the app probes itself.
 // It probes /health/live (process is up), not /health: a pipe blocked on a failing partner should make the
@@ -48,15 +47,7 @@ PipeValidator.ThrowIfInvalid(pipes, host);
 var enabled = pipes.Where(p => p.Enabled).ToList();
 var states = enabled.Select(p => new PipeState(p.Name)).ToList();
 
-static bool UsesRedis(PipeConfig p) =>
-    p.Source.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase) || p.Destination.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase);
-
-if (enabled.Any(UsesRedis))
-{
-    var redisOptions = ConfigurationOptions.Parse(host.RedisConnectionString);
-    redisOptions.AbortOnConnectFail = false; // an unreachable broker is a health failure, not a crash
-    builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisOptions));
-}
+builder.Services.AddSingleton(_ => new RedisConnections(host));
 
 if (enabled.Any(p => !string.IsNullOrWhiteSpace(p.Map?.Template)))
     builder.Services.AddHttpClient(PipeFactory.RuleEngineClient, c =>

@@ -1,3 +1,5 @@
+using StackExchange.Redis;
+
 namespace IntegrationHost.Pipes;
 
 /// <summary>
@@ -34,6 +36,8 @@ public static class PipeValidator
                     if (s.ClaimIdleSeconds < 1) Err("Source.ClaimIdleSeconds must be at least 1.");
                     if (!s.StartFrom.Equals("End", StringComparison.OrdinalIgnoreCase) && !s.StartFrom.Equals("Beginning", StringComparison.OrdinalIgnoreCase))
                         Err($"Source.StartFrom '{s.StartFrom}' must be End or Beginning.");
+                    if (!string.IsNullOrWhiteSpace(s.ConnectionString) && !IsRedisConnectionString(s.ConnectionString))
+                        Err("Source.ConnectionString is not a valid Redis connection string (value not shown; it may hold a password).");
                     break;
                 case "eventhubs":
                     ValidateEventHubs("Source", s.ConnectionString, s.Namespace, s.EventHub, Err);
@@ -84,7 +88,8 @@ public static class PipeValidator
 
             if (!PipeConfig.TryParsePolicy(p.OnFailure, out _)) Err($"OnFailure '{p.OnFailure}' must be block or skip-and-alert.");
             if (p.Enabled && host is not null && string.IsNullOrWhiteSpace(host.RedisConnectionString)
-                && (s.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase) || d.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase)))
+                && ((s.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(s.ConnectionString))
+                    || d.Transport.Equals("redis", StringComparison.OrdinalIgnoreCase)))
                 Err("uses redis but Host:RedisConnectionString is not set.");
 
             if (p.Concurrency is < 1 or > 64) Err("Concurrency must be 1-64.");
@@ -116,6 +121,12 @@ public static class PipeValidator
         foreach (var t in tokens.Where(t => !NameTokens.Contains(t)).Distinct())
             err($"Destination.NameTemplate has unknown token '{{{t}}}' (allowed: {string.Join(", ", NameTokens.Select(n => "{" + n + "}"))}).");
         if (!tokens.Contains("id") && !tokens.Contains("entryId")) err("Destination.NameTemplate must contain {id} or {entryId}, or distinct messages would overwrite/skip each other.");
+    }
+
+    private static bool IsRedisConnectionString(string value)
+    {
+        try { return ConfigurationOptions.Parse(value).EndPoints.Count > 0; }
+        catch (Exception ex) when (ex is ArgumentException or FormatException) { return false; }
     }
 
     private static void ValidateEventHubs(string side, string connectionString, string ns, string hub, Action<string> err)

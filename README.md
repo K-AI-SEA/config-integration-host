@@ -82,6 +82,25 @@ An `objectstore` name template must contain `{id}` or `{entryId}`; tokens are `{
 byte for byte, even when it is not valid UTF-8 (a binary payload passes through untouched unless a template map rewrites it). With the `file` backend, `/` in a name creates subdirectories and message data can never resolve
 outside the root.
 
+### Reading from more than one Redis
+
+A `redis` source reads from `Host__RedisConnectionString` unless the pipe sets its own `Source.ConnectionString`:
+
+```jsonc
+"Source": { "Transport": "redis", "ConnectionString": "other-redis:6379", "Stream": "invoices", "ConsumerGroup": "int-invoices" }
+```
+
+- **State lives with the stream.** The consumer group (read position and pending, unacked entries) is created and acked
+  on the source's connection, never on the host-wide one. The host keeps no checkpoint or dedupe state of its own: the
+  dedupe key is the stream entry id, and the receiver dedupes on it.
+- **Changing it on an existing pipe** starts from the consumer group on the new Redis; if there is none, one is created
+  at `Source.StartFrom`. The position and pending entries on the old Redis are not carried over.
+- **Destinations are unaffected.** A `redis` destination always writes to `Host__RedisConnectionString`, which may be
+  left unset when no enabled pipe needs it.
+- Pipes with the same connection string share one connection. If one Redis is unreachable, only the pipes using it stop
+  (`/health` still returns 503, naming them).
+- If it holds a password, supply it with `Pipes__0__Source__ConnectionString_FILE`.
+
 ### Template maps
 
 `Map.Template` reshapes a payload with a template stored in a
@@ -111,6 +130,7 @@ to strip internal fields before data leaves.
 | `Enabled` | `true` | Disabled pipes are still validated but not run — keep them in config, switched off. |
 | `Source.Transport` | _(required)_ | `redis` or `eventhubs`. |
 | `Source.Stream` | _(required for redis)_ | Stream key exactly as stored (include any prefix). |
+| `Source.ConnectionString` | `Host__RedisConnectionString` | [redis] Optional. The Redis this pipe reads from, when it is not the host-wide one. See [Reading from more than one Redis](#reading-from-more-than-one-redis). |
 | `Source.ConsumerGroup` | _(required)_ | Consumer group for this pipe (for `eventhubs`: an event hub consumer group, e.g. `$Default`). |
 | `Source.Partitions` | `1` | [redis] Number of partitioned streams. With more than 1, `Source.Stream` must contain `{partition}` (replaced by `0`..`N-1`); all partitions are read by the one pipe. |
 | `Source.HeaderFields` | _(empty)_ | [redis] Extra stream-field → header-name mappings, e.g. `{"c":"correlationId","k":"partitionKey","p":"traceparent"}` for a producer that uses one-byte field names. `traceparent`, `correlationId`, `correlation_id`, `partitionKey`, `partition_key` are mapped by default. |
@@ -159,7 +179,7 @@ Host settings come from environment variables (ASP.NET Core `Section__Key` form)
 
 | Env var | Type | Default | Description |
 |---|---|---|---|
-| `Host__RedisConnectionString` | string | _(empty)_ | Redis connection string for `redis` sources and destinations. Required when any enabled pipe uses redis. |
+| `Host__RedisConnectionString` | string | _(empty)_ | Redis connection string for `redis` destinations, and for `redis` sources that do not set `Source.ConnectionString`. Required when any enabled pipe relies on it. |
 | `Host__RuleEngineUrl` | url | _(empty)_ | Base URL of a [rule-engine-service](https://github.com/bklooste/rule-engine-service) (v2). Required when any enabled pipe has `Map.Template`. |
 | `Host__RuleEngineTimeoutSeconds` | int | `10` | Per-request timeout for rule-engine calls. 1–300. |
 | `Host__ConsumerName` | string | machine name | Consumer name within every pipe's group. Give each replica a distinct name. |

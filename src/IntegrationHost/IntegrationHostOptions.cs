@@ -10,7 +10,7 @@ public sealed class IntegrationHostOptions
 {
     public const string SectionName = "Host";
 
-    /// <summary>Redis connection string for <c>redis</c> sources. Required when any enabled pipe uses a <c>redis</c> source.</summary>
+    /// <summary>Redis connection string for <c>redis</c> destinations, and for <c>redis</c> sources with no <c>Source.ConnectionString</c> of their own. Required when any enabled pipe relies on it.</summary>
     public string RedisConnectionString { get; set; } = "";
 
     /// <summary>Base URL of a rule-engine-service (v2) used by <c>Map.Template</c>. Required when any enabled pipe has a template map.</summary>

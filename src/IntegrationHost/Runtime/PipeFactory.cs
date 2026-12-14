@@ -1,5 +1,4 @@
 using IntegrationHost.Pipes;
-using StackExchange.Redis;
 
 namespace IntegrationHost.Runtime;
 
@@ -8,7 +7,7 @@ public sealed class PipeFactory(IServiceProvider services, IntegrationHostOption
 {
     public IMessageSource CreateSource(PipeConfig pipe, ILogger logger) => pipe.Source.Transport.ToLowerInvariant() switch
     {
-        "redis" => new RedisStreamSource(services.GetRequiredService<IConnectionMultiplexer>(), pipe.Source, host.ConsumerName),
+        "redis" => new RedisStreamSource(services.GetRequiredService<RedisConnections>().ForSource(pipe.Source), pipe.Source, host.ConsumerName),
         "eventhubs" => new EventHubsSource(pipe.Source, logger),
         var t => throw new InvalidOperationException($"Unknown source transport '{t}'"),
     };
@@ -22,7 +21,7 @@ public sealed class PipeFactory(IServiceProvider services, IntegrationHostOption
     public IDestination CreateDestination(PipeConfig pipe) => pipe.Destination.Transport.ToLowerInvariant() switch
     {
         "http" => new HttpDestination(services.GetRequiredService<IHttpClientFactory>().CreateClient("pipe:" + pipe.Name), pipe.Destination),
-        "redis" => new RedisDestination(services.GetRequiredService<IConnectionMultiplexer>(), pipe.Destination),
+        "redis" => new RedisDestination(services.GetRequiredService<RedisConnections>().ForDestination(), pipe.Destination),
         "eventhubs" => new EventHubsDestination(
             EventHubsClients.Producer(pipe.Destination.ConnectionString, pipe.Destination.Namespace, pipe.Destination.EventHub), pipe.Destination),
         "objectstore" => new ObjectStoreDestination(

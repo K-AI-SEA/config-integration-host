@@ -87,6 +87,36 @@ public class PipeValidatorTests
         Assert.Empty(PipeValidator.Validate([p], new()));
     }
 
+    [Fact]
+    public void A_redis_source_with_its_own_connection_string_does_not_need_the_host_one()
+    {
+        var p = Good();
+        p.Source.ConnectionString = "other:6379,password=secret";
+        Assert.Empty(PipeValidator.Validate([p], new()));
+    }
+
+    [Fact]
+    public void A_redis_destination_still_needs_the_host_connection_string()
+    {
+        var p = Good();
+        p.Source.ConnectionString = "other:6379";
+        p.Destination = new() { Transport = "redis", Stream = "out" };
+        Assert.Contains(PipeValidator.Validate([p], new()), e => e.Contains("Host:RedisConnectionString"));
+        Assert.Empty(PipeValidator.Validate([p], new() { RedisConnectionString = "main:6379" }));
+    }
+
+    [Theory]
+    [InlineData("other:6379,password=hunter2,nosuchoption=1")]
+    [InlineData("password=hunter2")]
+    public void A_malformed_source_connection_string_is_rejected_without_echoing_it(string value)
+    {
+        var p = Good();
+        p.Source.ConnectionString = value;
+        var error = Assert.Single(PipeValidator.Validate([p], new()));
+        Assert.Contains("Source.ConnectionString", error);
+        Assert.DoesNotContain("hunter2", error);
+    }
+
     [Theory]
     [InlineData("block")]
     [InlineData("skip-and-alert")]
